@@ -527,7 +527,10 @@ class TestReleaseArtifactsConfig(unittest.TestCase):
         self.assertTrue((root / "aglauncher" / "assets" / "icon.ico").is_file())
         self.assertTrue((root / "aglauncher" / "assets" / "icon.png").is_file())
         self.assertTrue((root / "LICENSE").is_file())
-        self.assertTrue((root / "AntigravityLauncher.bat").is_file())
+        self.assertTrue((root / "START.bat").is_file())
+        start_cmd = root / "START.command"
+        self.assertTrue(start_cmd.is_file())
+        self.assertNotIn(b"\r\n", start_cmd.read_bytes(), "START.command must use LF line endings for macOS")
 
         mod = load_build_script()
         self.assertRegex(mod.read_version(), r"^\d+\.\d+\.\d+")

@@ -49,11 +49,15 @@ git clone https://github.com/Geekwaner/antigravity-launcher.git
 cd antigravity-launcher
 ```
 
-- **Windows**: Double-click `AntigravityLauncher.bat` (launches GUI with no console window), or run:
+- **Windows**: Double-click `START.bat` (launches GUI with no console window), or run:
   ```powershell
   py -3 aglaunch.py
   ```
-- **macOS / Linux**:
+- **macOS**: Double-click `START.command` (if downloaded as a ZIP without execute permission, run `chmod +x START.command` once), or run:
+  ```bash
+  python3 aglaunch.py
+  ```
+- **Linux**:
   ```bash
   python3 aglaunch.py
   ```
@@ -190,7 +194,8 @@ py -3 aglaunch.py --launch --proxy socks5://127.0.0.1:1080
 ```text
 antigravity-launcher/
 ├── aglaunch.py              Entry point (GUI by default; CLI with flags)
-├── AntigravityLauncher.bat  Windows console-free launcher (Python 3.10+)
+├── START.bat                Windows console-free launcher (Python 3.10+)
+├── START.command            macOS double-click launcher (Python 3.10+)
 ├── pyproject.toml           Package metadata, bundled assets, entry points
 ├── CHANGELOG.md             Release history
 ├── LICENSE                  MIT License

@@ -40,7 +40,7 @@ body:
       options:
         - Release portable (.zip)
         - Release standalone (.exe)
-        - 源码运行（AntigravityLauncher.bat / py -3 aglaunch.py）
+        - 源码运行（START.bat / START.command / py -3 aglaunch.py）
         - pip install .
     validations:
       required: true

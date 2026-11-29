@@ -49,11 +49,15 @@ git clone https://github.com/Geekwaner/antigravity-launcher.git
 cd antigravity-launcher
 ```
 
-- **Windows**：双击 `AntigravityLauncher.bat`（无控制台黑框启动界面），或在终端运行：
+- **Windows**：双击 `START.bat`（无控制台黑框启动界面），或在终端运行：
   ```powershell
   py -3 aglaunch.py
   ```
-- **macOS / Linux**：
+- **macOS**：双击 `START.command`（如从网页下载 ZIP 丢失执行权限，先运行一次 `chmod +x START.command`），或在终端运行：
+  ```bash
+  python3 aglaunch.py
+  ```
+- **Linux**：
   ```bash
   python3 aglaunch.py
   ```
@@ -190,7 +194,8 @@ py -3 aglaunch.py --launch --proxy socks5://127.0.0.1:1080
 ```text
 antigravity-launcher/
 ├── aglaunch.py              统一入口（无参数开 GUI，带参数走 CLI）
-├── AntigravityLauncher.bat  Windows 双击无黑框启动脚本（Python 3.10+）
+├── START.bat                Windows 双击无黑框启动脚本（Python 3.10+）
+├── START.command            macOS 双击启动脚本（Python 3.10+）
 ├── pyproject.toml           项目元数据、包资源与命令入口配置
 ├── CHANGELOG.md             版本变更记录
 ├── LICENSE                  MIT 开源协议
