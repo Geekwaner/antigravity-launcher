@@ -6,6 +6,19 @@
 
 ## [Unreleased]
 
+## [1.1.2] - 2026-11-28
+
+启动脚本整合，为源码用户提供统一的跨平台双击入口。
+
+### 新增
+
+- macOS 双击启动脚本 `START.command`，自动查找带 `tkinter` 的 Python 3.10+，并支持透传 CLI 参数。
+- `.gitattributes` 固定脚本换行符（Windows 脚本 CRLF，macOS / Linux 脚本 LF）。
+
+### 变更
+
+- Windows 启动脚本 `AntigravityLauncher.bat` 更名为 `START.bat`。
+
 ## [1.1.1] - 2026-11-28
 
 系统代理读取与进程识别的兼容性修复。
@@ -74,7 +87,8 @@
 - 终止进程前二次确认，优先发送 `WM_CLOSE`。
 - 除主动触发的网络诊断外，不发起任何对外数据请求。
 
-[Unreleased]: https://github.com/Geekwaner/antigravity-launcher/compare/v1.1.1...HEAD
+[Unreleased]: https://github.com/Geekwaner/antigravity-launcher/compare/v1.1.2...HEAD
+[1.1.2]: https://github.com/Geekwaner/antigravity-launcher/releases/tag/v1.1.2
 [1.1.1]: https://github.com/Geekwaner/antigravity-launcher/releases/tag/v1.1.1
 [1.1.0]: https://github.com/Geekwaner/antigravity-launcher/releases/tag/v1.1.0
 [1.0.0]: https://github.com/Geekwaner/antigravity-launcher/releases/tag/v1.0.0
