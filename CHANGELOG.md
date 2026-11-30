@@ -6,6 +6,20 @@
 
 ## [Unreleased]
 
+## [1.1.3] - 2026-11-30
+
+支持沿用 Windows 快捷方式中的启动参数，并可透传自定义参数。
+
+### 新增
+
+- Windows `.lnk` 快捷方式参数继承：自动扫描桌面与开始菜单中指向同一客户端的快捷方式并沿用其启动参数（默认开启，可用 `inherit_shortcut_args` 关闭）。
+- 额外参数配置：`config.json` 的 `extra_args` 支持字符串或数组，命令行可通过 `--arg` 传入，界面重新检测后即时生效。
+- 启动计划预览新增 `EXTRA_ARGS` 行，便于确认实际透传的参数。
+
+### 变更
+
+- 合并参数时自动剔除继承来的 `--proxy-server` / `--proxy-pac-url` / `--proxy-bypass-list` / `--no-proxy-server`，并以手动配置优先。
+
 ## [1.1.2] - 2026-11-28
 
 启动脚本整合，为源码用户提供统一的跨平台双击入口。
@@ -87,7 +101,8 @@
 - 终止进程前二次确认，优先发送 `WM_CLOSE`。
 - 除主动触发的网络诊断外，不发起任何对外数据请求。
 
-[Unreleased]: https://github.com/Geekwaner/antigravity-launcher/compare/v1.1.2...HEAD
+[Unreleased]: https://github.com/Geekwaner/antigravity-launcher/compare/v1.1.3...HEAD
+[1.1.3]: https://github.com/Geekwaner/antigravity-launcher/releases/tag/v1.1.3
 [1.1.2]: https://github.com/Geekwaner/antigravity-launcher/releases/tag/v1.1.2
 [1.1.1]: https://github.com/Geekwaner/antigravity-launcher/releases/tag/v1.1.1
 [1.1.0]: https://github.com/Geekwaner/antigravity-launcher/releases/tag/v1.1.0
