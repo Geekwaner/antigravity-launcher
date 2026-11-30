@@ -180,6 +180,9 @@ py -3 aglaunch.py --launch --proxy socks5://127.0.0.1:1080
    说明本地代理端口工作正常，但当前远端代理节点无法访问 `www.google.com/generate_204`（节点失效、过期或被阻断）。请切换代理节点后重试；如确认特殊内网/定制网关环境无需该校验，可取消勾选右下角「Google 校验」或使用 `--no-preflight`。
 4. **所有通道全绿且 `language_server` 已接管，但浏览器 OAuth 后仍出现账号异常或白屏？**
    这类问题通常源于 Google 账号风控或 Web 会话状态，与本地代理注入无关，可参考上游社区排查记录 [GEMINI-WEB-WORKAROUND](https://github.com/peroperoyui-lab/antigravity-proxy-launcher/blob/main/GEMINI-WEB-WORKAROUND.md)（非官方方案，请自行评估风险）。
+5. **需要透传样式插件或调试所需的额外启动参数（如 `--remote-debugging-port=9222`）？**
+   - **Windows 快捷方式自动沿用**：如果桌面或开始菜单中的 `Antigravity.lnk` 已经配置了自定义启动参数，启动器会自动识别并沿用（同时自动剔除冲突的 `--proxy-server` 参数，无需手动配置；可在 `config.json` 中设 `"inherit_shortcut_args": false` 关闭）。
+   - **手动配置 / 覆盖**：也可编辑偏好配置文件（Windows 为 `%APPDATA%\AntigravityLauncher\config.json`，macOS / Linux 为 `~/.config/AntigravityLauncher/config.json`），在 `"extra_args"` 中填入参数数组（例如 `"extra_args": ["--remote-debugging-port=9222"]`），点击界面「重新检测」即可在左下角预览并生效；命令行也可直接通过 `--arg=...` 传入（如 `py -3 aglaunch.py --launch --arg=--remote-debugging-port=9222`）。
 
 </details>
 

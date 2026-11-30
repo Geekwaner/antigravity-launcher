@@ -515,12 +515,18 @@ class LauncherApp:
         self.card_login.set_state("检测中", "等待握手", DIM, badge_text="等待中")
         self.card_model.set_state("检测中", "等待握手", DIM, badge_text="等待中")
 
+        # 重新检测时同步读取用户手动编辑过的 extra_args / 快捷方式继承开关，无需重启启动器
+        fresh_cfg = store.load()
+        self.cfg["extra_args"] = fresh_cfg.get("extra_args", [])
+        self.cfg["inherit_shortcut_args"] = fresh_cfg.get("inherit_shortcut_args", True)
         client_path = self.cfg.get("client_path")
         cli_path = self.cfg.get("cli_path")
         manual = (self.entry_proxy.get() or "").strip() or self.cfg.get("proxy_url") or None
         attempts = int(self.cfg.get("verify_attempts", 2))
         timeout = float(self.cfg.get("verify_timeout", 6.0))
         launched_record = self.cfg.get("launched_desktop")
+        extra_args = store.normalize_extra_args(self.cfg.get("extra_args"))
+        inherit_shortcut = bool(self.cfg.get("inherit_shortcut_args", True))
 
         def work() -> None:
             try:
@@ -531,6 +537,8 @@ class LauncherApp:
                     attempts=attempts,
                     timeout=timeout,
                     launched_record=launched_record,
+                    extra_args=extra_args,
+                    inherit_shortcut_args=inherit_shortcut,
                     on_log=self._logf,
                 )
             except Exception as exc:  # noqa: BLE001
@@ -899,7 +907,14 @@ class LauncherApp:
 
     def _spawn_and_verify(self, report: core.Report) -> None:
         try:
-            plan = build_plan(report.endpoint, user=report.proxy_user, pwd=report.proxy_pwd)
+            manual_extra = store.normalize_extra_args(self.cfg.get("extra_args"))
+            extra_args = store.merge_extra_args(report.inherited_args, manual_extra)
+            plan = build_plan(
+                report.endpoint,
+                user=report.proxy_user,
+                pwd=report.proxy_pwd,
+                extra_args=extra_args,
+            )
             launched_at = time.time()
             popen = spawn(report.client, plan)
             self.popen = popen

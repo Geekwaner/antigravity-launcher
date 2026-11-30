@@ -180,6 +180,9 @@ py -3 aglaunch.py --launch --proxy socks5://127.0.0.1:1080
    Your local proxy port is reachable, but the upstream proxy node failed to reach `www.google.com/generate_204` (dead or expired node). Switch proxy nodes and retry—or uncheck **Google check** in the bottom-right corner (CLI: `--no-preflight`) if your custom gateway intentionally blocks it.
 4. **All channels are green and `language_server` is attached, yet browser OAuth still ends in an account error or blank screen?**
    This is typically caused by Google account risk-control or web session state rather than local proxying. See the upstream community workaround [GEMINI-WEB-WORKAROUND](https://github.com/peroperoyui-lab/antigravity-proxy-launcher/blob/main/GEMINI-WEB-WORKAROUND.md) (unofficial; evaluate risk yourself before applying).
+5. **Need to pass custom launch flags required by styling or debugging plugins (e.g. `--remote-debugging-port=9222`)?**
+   - **Automatic Windows shortcut inheritance**: If your Desktop or Start Menu `Antigravity.lnk` shortcut already includes custom launch flags, the launcher detects and inherits them automatically (filtering out conflicting `--proxy-server` flags; set `"inherit_shortcut_args": false` in `config.json` to disable).
+   - **Manual config / override**: You can also edit your preferences file (`%APPDATA%\AntigravityLauncher\config.json` on Windows, `~/.config/AntigravityLauncher/config.json` on macOS/Linux), add flags to `"extra_args"` (e.g. `"extra_args": ["--remote-debugging-port=9222"]`), and click **Re-scan** in the GUI; on the CLI you can pass `--arg=...` (e.g. `py -3 aglaunch.py --launch --arg=--remote-debugging-port=9222`).
 
 </details>
 

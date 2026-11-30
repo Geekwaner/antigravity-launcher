@@ -90,12 +90,14 @@ def build_plan(
     env["no_proxy"] = NO_PROXY_VALUE
 
     chromium_url = http_url if report.proto_http else socks_url
-    if user or pwd:
+    has_proxy_arg = not (user or pwd)
+    if not has_proxy_arg:
         warnings.append("代理带认证信息：环境变量可以携带，但 --proxy-server 无法携带，Chromium 层会回落到直连")
         argv = []
     else:
         argv = [f"--proxy-server={chromium_url}"]
-    argv.extend(extra_args or [])
+    extra = [str(a).strip() for a in (extra_args or []) if str(a).strip()]
+    argv.extend(extra)
 
     def mask(url: str) -> str:
         if not auth:
@@ -107,8 +109,11 @@ def build_plan(
         ("HTTPS_PROXY", mask(env["HTTPS_PROXY"])),
         ("ALL_PROXY", mask(env["ALL_PROXY"])),
         ("NO_PROXY", env["NO_PROXY"]),
-        ("--proxy-server", mask(chromium_url) if argv else "（带认证时不附加）"),
+        ("--proxy-server", mask(chromium_url) if has_proxy_arg else "（带认证时不附加）"),
     ]
+    if extra:
+        extra_str = " ".join(a if " " not in a else f'"{a}"' for a in extra)
+        preview.append(("EXTRA_ARGS", extra_str))
 
     return LaunchPlan(
         argv=argv,

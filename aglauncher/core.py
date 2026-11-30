@@ -6,10 +6,11 @@ GUI 与 CLI 共用这一条路径，保证"界面上看到的"和"命令行体�
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+from pathlib import Path
 from typing import Callable
 
 from . import client as client_mod
-from . import procs, proxy
+from . import procs, proxy, store
 from .launcher import LaunchPlan, build_plan
 
 
@@ -26,6 +27,9 @@ class Report:
     candidates: list[proxy.Candidate] = field(default_factory=list)
     proxy_user: str | None = None
     proxy_pwd: str | None = None
+    inherited_args: list[str] = field(default_factory=list)
+    shortcut_source: Path | None = None
+    effective_extra_args: list[str] = field(default_factory=list)
 
     @property
     def blocked(self) -> bool:
@@ -59,6 +63,8 @@ def inspect(
     attempts: int = 2,
     timeout: float = 6.0,
     launched_record: dict | None = None,
+    extra_args: list[str] | None = None,
+    inherit_shortcut_args: bool = True,
     on_log: Callable[[str], None] | None = None,
 ) -> Report:
     log = on_log or (lambda _m: None)
@@ -71,10 +77,20 @@ def inspect(
     if found:
         log(f"客户端：{found.exe}（{found.source}）")
         log(f"核心网关：{found.language_server}")
+        if inherit_shortcut_args:
+            inherited, shortcut = client_mod.discover_shortcut_args(found.exe)
+            if inherited and shortcut:
+                report.inherited_args = inherited
+                report.shortcut_source = shortcut
+                joined = " ".join(inherited)
+                log(f"沿用快捷方式启动参数（{shortcut.name}）：{joined}")
+                report.notes.append(f"沿用快捷方式启动参数（{shortcut}）：{joined}")
     else:
         log("未找到 Antigravity 客户端，需要手动指定 Antigravity.exe")
         for n in notes:
             log(f"  · {n}")
+
+    report.effective_extra_args = store.merge_extra_args(report.inherited_args, extra_args)
 
     cli_found, cli_notes = client_mod.locate_cli(cli_path)
     report.cli = cli_found
@@ -126,7 +142,10 @@ def inspect(
     if report.client and report.endpoint and report.endpoint.usable:
         try:
             report.plan = build_plan(
-                report.endpoint, user=report.proxy_user, pwd=report.proxy_pwd
+                report.endpoint,
+                user=report.proxy_user,
+                pwd=report.proxy_pwd,
+                extra_args=report.effective_extra_args,
             )
             for warn in report.plan.warnings:
                 log(f"注意：{warn}")

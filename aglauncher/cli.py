@@ -151,8 +151,13 @@ def _use_preflight(args: argparse.Namespace, cfg: dict) -> bool:
     return bool(cfg.get("preflight_check", True))
 
 
+def _merged_extra_args(args: argparse.Namespace, cfg: dict) -> list[str]:
+    return [*store.normalize_extra_args(cfg.get("extra_args")), *(args.arg or [])]
+
+
 def run_doctor(args: argparse.Namespace) -> int:
     cfg = store.load()
+    extra_args = _merged_extra_args(args, cfg)
     report = core.inspect(
         client_path=args.client or cfg.get("client_path"),
         cli_path=args.cli_path or cfg.get("cli_path"),
@@ -160,6 +165,8 @@ def run_doctor(args: argparse.Namespace) -> int:
         attempts=args.attempts,
         timeout=args.timeout,
         launched_record=cfg.get("launched_desktop"),
+        extra_args=extra_args,
+        inherit_shortcut_args=bool(cfg.get("inherit_shortcut_args", True)),
         on_log=lambda m: print(f"  · {m}") if args.verbose else None,
     )
     diag: proxy.NetDiagResult | None = None
@@ -252,6 +259,7 @@ def run_launch(args: argparse.Namespace) -> int:
         print(f"发现 {len(residuals)} 个未注入代理的残留实例，已阻断。可加 --kill-residuals 自动清理。")
         return EXIT_RESIDUAL
 
+    extra_args = _merged_extra_args(args, cfg)
     report = core.inspect(
         client_path=client_path,
         cli_path=args.cli_path or cfg.get("cli_path"),
@@ -259,6 +267,8 @@ def run_launch(args: argparse.Namespace) -> int:
         attempts=args.attempts,
         timeout=args.timeout,
         launched_record=cfg.get("launched_desktop"),
+        extra_args=extra_args,
+        inherit_shortcut_args=bool(cfg.get("inherit_shortcut_args", True)),
         on_log=lambda m: print(f"  · {m}"),
     )
     _print_report(report, args.verbose)
@@ -283,7 +293,10 @@ def run_launch(args: argparse.Namespace) -> int:
     if _use_preflight(args, cfg) and not _run_preflight_or_fail(report, args.timeout):
         return EXIT_PROXY_DEAD
 
-    plan = build_plan(report.endpoint, user=report.proxy_user, pwd=report.proxy_pwd, extra_args=args.arg)
+    final_extra = store.merge_extra_args(report.inherited_args, extra_args)
+    plan = build_plan(
+        report.endpoint, user=report.proxy_user, pwd=report.proxy_pwd, extra_args=final_extra
+    )
     launched_at = time.time()
     popen = spawn(report.client, plan)
     print(f"已拉起 PID {popen.pid}，等待 language_server 接管…")

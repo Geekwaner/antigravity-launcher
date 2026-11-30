@@ -10,6 +10,7 @@ import os
 import re
 import shlex
 import shutil
+import struct
 import subprocess
 import sys
 from dataclasses import dataclass
@@ -276,3 +277,233 @@ def locate_cli(saved: str | None = None) -> tuple[CliTool | None, list[str]]:
             return CliTool(exe=exe, source="PATH"), notes
 
     return None, notes
+
+
+# --------------------------------------------------------------------------- #
+# Windows .lnk 快捷方式参数读取（纯 Python MS-SHLLINK 解析）
+# --------------------------------------------------------------------------- #
+
+_LNK_CLSID = bytes.fromhex("0114020000000000c000000000000046")
+
+
+def _decode_utf16_z(buf: bytes) -> str:
+    chars: list[bytes] = []
+    for i in range(0, len(buf) - 1, 2):
+        pair = buf[i:i + 2]
+        if pair == b"\x00\x00":
+            break
+        chars.append(pair)
+    return b"".join(chars).decode("utf-16-le", "replace")
+
+
+def _decode_ansi_z(buf: bytes) -> str:
+    end = buf.find(b"\x00")
+    chunk = buf if end == -1 else buf[:end]
+    encoding = "mbcs" if os.name == "nt" else "latin-1"
+    return chunk.decode(encoding, "replace")
+
+
+def parse_windows_lnk(path: Path) -> tuple[str, str] | None:
+    """解析 Windows .lnk 二进制快捷方式，返回 (目标路径, 启动参数) 或 None。"""
+    try:
+        data = path.read_bytes()
+    except OSError:
+        return None
+    if len(data) < 76:
+        return None
+    hdr_size, = struct.unpack_from("<I", data, 0)
+    if hdr_size != 0x4C or data[4:20] != _LNK_CLSID:
+        return None
+
+    flags, = struct.unpack_from("<I", data, 20)
+    pos = 76
+
+    if flags & 0x01:  # HasLinkTargetIDList
+        if pos + 2 > len(data):
+            return None
+        id_size, = struct.unpack_from("<H", data, pos)
+        pos += 2 + id_size
+        if pos > len(data):
+            return None
+
+    target = ""
+    if flags & 0x02:  # HasLinkInfo
+        if pos + 12 > len(data):
+            return None
+        li_size, li_hdr_size, li_flags = struct.unpack_from("<III", data, pos)
+        if li_size < 12 or pos + li_size > len(data):
+            return None
+        if li_flags & 0x01:  # VolumeIDAndLocalBasePath
+            if li_hdr_size >= 0x24 and pos + 32 <= pos + li_size:
+                off, = struct.unpack_from("<I", data, pos + 28)
+                if 0 < off < li_size:
+                    target = _decode_utf16_z(data[pos + off:pos + li_size])
+            if not target and li_hdr_size >= 0x1C and pos + 20 <= pos + li_size:
+                off, = struct.unpack_from("<I", data, pos + 16)
+                if 0 < off < li_size:
+                    target = _decode_ansi_z(data[pos + off:pos + li_size])
+        pos += li_size
+
+    is_unicode = bool(flags & 0x80)
+
+    def read_str() -> str:
+        nonlocal pos
+        if pos + 2 > len(data):
+            return ""
+        cnt, = struct.unpack_from("<H", data, pos)
+        pos += 2
+        nbytes = cnt * 2 if is_unicode else cnt
+        if pos + nbytes > len(data):
+            pos = len(data)
+            return ""
+        raw = data[pos:pos + nbytes]
+        pos += nbytes
+        encoding = "utf-16-le" if is_unicode else ("mbcs" if os.name == "nt" else "latin-1")
+        return raw.decode(encoding, "replace")
+
+    if flags & 0x04:  # HasName
+        read_str()
+    rel = read_str() if (flags & 0x08) else ""
+    if flags & 0x10:  # HasWorkingDir
+        read_str()
+    args = read_str() if (flags & 0x20) else ""
+    if flags & 0x40:  # HasIconLocation
+        read_str()
+
+    if not target:
+        while pos + 4 <= len(data):
+            block_size, = struct.unpack_from("<I", data, pos)
+            if block_size < 4 or pos + block_size > len(data):
+                break
+            if block_size >= 788:
+                sig, = struct.unpack_from("<I", data, pos + 4)
+                if sig == 0xA0000001:  # EnvironmentVariableDataBlock
+                    cand = _decode_utf16_z(data[pos + 268:pos + 788])
+                    if not cand:
+                        cand = _decode_ansi_z(data[pos + 8:pos + 268])
+                    if cand:
+                        target = os.path.expandvars(cand)
+                        break
+            pos += block_size
+
+    if not target and rel:
+        target = str(path.parent / rel)
+
+    return target.strip(), args.strip()
+
+
+def _windows_shortcut_dirs() -> list[Path]:
+    raw: list[Path] = []
+    try:
+        import winreg
+
+        shell_folders = r"Software\Microsoft\Windows\CurrentVersion\Explorer\User Shell Folders"
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, shell_folders) as key:
+            desktop_raw, _ = winreg.QueryValueEx(key, "Desktop")
+            if desktop_raw:
+                raw.append(Path(os.path.expandvars(str(desktop_raw))))
+    except OSError:
+        pass
+
+    raw.append(Path.home() / "Desktop")
+    appdata = os.environ.get("APPDATA")
+    if appdata:
+        raw.append(Path(appdata) / "Microsoft" / "Windows" / "Start Menu" / "Programs")
+        raw.append(
+            Path(appdata)
+            / "Microsoft"
+            / "Internet Explorer"
+            / "Quick Launch"
+            / "User Pinned"
+            / "TaskBar"
+        )
+    public_dir = os.environ.get("PUBLIC")
+    if public_dir:
+        raw.append(Path(public_dir) / "Desktop")
+    program_data = os.environ.get("PROGRAMDATA")
+    if program_data:
+        raw.append(Path(program_data) / "Microsoft" / "Windows" / "Start Menu" / "Programs")
+
+    uniq: list[Path] = []
+    seen: set[str] = set()
+    for d in raw:
+        key = os.path.normcase(os.path.normpath(str(d)))
+        if key in seen or not d.is_dir():
+            continue
+        seen.add(key)
+        uniq.append(d)
+    return uniq
+
+
+def _norm_path_variants(p: Path) -> set[str]:
+    variants = {os.path.normcase(os.path.normpath(os.path.abspath(str(p))))}
+    try:
+        variants.add(os.path.normcase(os.path.normpath(str(p.resolve()))))
+    except OSError:
+        pass
+    return variants
+
+
+def _iter_antigravity_lnks(search_dirs: list[Path]) -> list[Path]:
+    found: list[Path] = []
+    seen: set[str] = set()
+
+    def push(lnk: Path) -> None:
+        if lnk.suffix.lower() != ".lnk" or not lnk.is_file():
+            return
+        stem = lnk.stem.lower()
+        if "antigrav" not in stem or _WRAPPER_RE.search(stem):
+            return
+        key = os.path.normcase(os.path.normpath(str(lnk)))
+        if key not in seen:
+            seen.add(key)
+            found.append(lnk)
+
+    for root in search_dirs:
+        if not root.is_dir():
+            continue
+        try:
+            entries = sorted(root.iterdir())
+        except OSError:
+            continue
+        for entry in entries:
+            if entry.is_file():
+                push(entry)
+            elif entry.is_dir():
+                try:
+                    for sub in sorted(entry.iterdir()):
+                        if sub.is_file():
+                            push(sub)
+                except OSError:
+                    continue
+    return found
+
+
+def discover_shortcut_args(
+    exe: Path,
+    search_dirs: list[Path] | None = None,
+) -> tuple[list[str], Path | None]:
+    """扫描桌面/开始菜单快捷方式，自动沿用目标指向同一客户端的启动参数。"""
+    from . import store
+
+    if search_dirs is None:
+        if not sys.platform.startswith("win"):
+            return [], None
+        dirs = _windows_shortcut_dirs()
+    else:
+        dirs = search_dirs
+
+    exe_variants = _norm_path_variants(exe)
+    for lnk in _iter_antigravity_lnks(dirs):
+        parsed = parse_windows_lnk(lnk)
+        if not parsed:
+            continue
+        target_raw, raw_args = parsed
+        if not target_raw or not raw_args:
+            continue
+        if not (_norm_path_variants(Path(target_raw)) & exe_variants):
+            continue
+        args = store.merge_extra_args(store.normalize_extra_args(raw_args), [])
+        if args:
+            return args, lnk
+    return [], None

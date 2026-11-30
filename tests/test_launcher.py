@@ -287,6 +287,28 @@ class TestLauncherAndClient(unittest.TestCase):
         self.assertEqual(auth_plan.env["ALL_PROXY"], "socks5://u:p@[::1]:7897")
         self.assertEqual(auth_plan.argv, [])
 
+    def test_build_plan_with_extra_args_and_auth_preview(self) -> None:
+        ep = make_endpoint()
+        plan = launcher.build_plan(
+            ep,
+            user="u",
+            pwd="p",
+            extra_args=["--remote-debugging-port=9222", " --disable-gpu "],
+        )
+        self.assertEqual(plan.argv, ["--remote-debugging-port=9222", "--disable-gpu"])
+        preview_map = dict(plan.preview)
+        self.assertEqual(preview_map["--proxy-server"], "（带认证时不附加）")
+        self.assertEqual(preview_map["EXTRA_ARGS"], "--remote-debugging-port=9222 --disable-gpu")
+
+    def test_normalize_extra_args_handles_lists_strings_and_invalid(self) -> None:
+        self.assertEqual(store.normalize_extra_args(None), [])
+        self.assertEqual(store.normalize_extra_args(123), [])
+        self.assertEqual(store.normalize_extra_args([" --a ", "", "--b=1"]), ["--a", "--b=1"])
+        self.assertEqual(
+            store.normalize_extra_args(r'--remote-debugging-port=9222 --user-data-dir="C:\My Data"'),
+            ["--remote-debugging-port=9222", r"--user-data-dir=C:\My Data"],
+        )
+
     def test_cli_parser_new_flags(self) -> None:
         parser = cli.build_parser()
         args = parser.parse_args(["--doctor", "--diag", "--no-preflight", "--json"])
@@ -296,8 +318,97 @@ class TestLauncherAndClient(unittest.TestCase):
         self.assertTrue(args.json)
 
     def test_store_defaults_include_new_keys(self) -> None:
-        for key in ("cli_path", "preflight_check", "launched_desktop", "work_dir"):
+        for key in ("cli_path", "preflight_check", "launched_desktop", "work_dir", "inherit_shortcut_args"):
             self.assertIn(key, store.DEFAULTS)
+
+    def test_merge_extra_args_filters_proxy_and_overrides_manual(self) -> None:
+        inherited = [
+            "--proxy-server=http://127.0.0.1:8888",
+            "--proxy-server",
+            "socks5://127.0.0.1:1080",
+            "--no-proxy-server",
+            "--remote-debugging-port=9222",
+            "--enable-transparent-visuals",
+        ]
+        manual = ["--remote-debugging-port=9333", "--enable-transparent-visuals", "--disable-gpu"]
+        merged = store.merge_extra_args(inherited, manual)
+        self.assertEqual(
+            merged,
+            ["--enable-transparent-visuals", "--remote-debugging-port=9333", "--disable-gpu"],
+        )
+
+    @staticmethod
+    def _build_synthetic_lnk(target: str, args: str, *, unicode_strings: bool = True) -> bytes:
+        clsid = bytes.fromhex("0114020000000000c000000000000046")
+        flags = 0x02 | 0x20 | (0x80 if unicode_strings else 0)
+        header = struct.pack("<I", 0x4C) + clsid + struct.pack("<I", flags) + (b"\x00" * 52)
+        ansi_target = target.encode("latin-1", "replace") + b"\x00"
+        if unicode_strings:
+            uni_target = target.encode("utf-16-le") + b"\x00\x00"
+            li_hdr_size = 0x24
+            off_ansi = li_hdr_size
+            off_uni = li_hdr_size + len(ansi_target)
+            li_size = off_uni + len(uni_target)
+            link_info = (
+                struct.pack("<IIIIIIIII", li_size, li_hdr_size, 0x01, 0, off_ansi, 0, 0, off_uni, 0)
+                + ansi_target
+                + uni_target
+            )
+            args_bytes = args.encode("utf-16-le")
+        else:
+            li_hdr_size = 0x1C
+            off_ansi = li_hdr_size
+            li_size = off_ansi + len(ansi_target)
+            link_info = (
+                struct.pack("<IIIIIII", li_size, li_hdr_size, 0x01, 0, off_ansi, 0, 0)
+                + ansi_target
+            )
+            args_bytes = args.encode("latin-1", "replace")
+        string_data = struct.pack("<H", len(args)) + args_bytes
+        return header + link_info + string_data
+
+    def test_parse_and_discover_windows_shortcut_args(self) -> None:
+        import tempfile
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            exe = root / "Antigravity.exe"
+            exe.write_bytes(b"")
+            other = root / "OtherApp.exe"
+            other.write_bytes(b"")
+
+            desktop = root / "Desktop"
+            start_sub = root / "StartMenu" / "Antigravity"
+            desktop.mkdir()
+            start_sub.mkdir(parents=True)
+
+            # 无关或包装快捷方式应被跳过
+            (desktop / "AntigravityLauncher.lnk").write_bytes(
+                self._build_synthetic_lnk(str(exe), "--should-ignore")
+            )
+            (desktop / "Antigravity-Other.lnk").write_bytes(
+                self._build_synthetic_lnk(str(other), "--other-flag")
+            )
+            (desktop / "Broken.lnk").write_bytes(b"not-a-lnk")
+            # 合法的 Antigravity.lnk（含冲突代理参数和插件参数）
+            target_lnk = start_sub / "Antigravity.lnk"
+            target_lnk.write_bytes(
+                self._build_synthetic_lnk(
+                    str(exe),
+                    "--proxy-server=http://127.0.0.1:8888 --remote-debugging-port=9222 --enable-transparent-visuals",
+                )
+            )
+            # 验证 ANSI LocalBasePath 兜底路径也可正常解析
+            ansi_lnk = root / "AnsiShortcut.lnk"
+            ansi_lnk.write_bytes(
+                self._build_synthetic_lnk(str(exe), "--ansi-flag", unicode_strings=False)
+            )
+            self.assertEqual(client.parse_windows_lnk(ansi_lnk), (str(exe), "--ansi-flag"))
+            self.assertIsNone(client.parse_windows_lnk(desktop / "Broken.lnk"))
+
+            args, src = client.discover_shortcut_args(exe, search_dirs=[desktop, start_sub.parent])
+            self.assertEqual(src, target_lnk)
+            self.assertEqual(args, ["--remote-debugging-port=9222", "--enable-transparent-visuals"])
 
     def test_locate_cli_from_which(self) -> None:
         with mock.patch("aglauncher.client._cli_candidates", return_value=[]), \
@@ -338,11 +449,12 @@ class TestCoreInspect(unittest.TestCase):
         ep = make_endpoint()
         with mock.patch("aglauncher.core.client_mod.locate", return_value=(make_client(), ["定位自缓存"])), \
              mock.patch("aglauncher.core.client_mod.locate_cli", return_value=(None, [])), \
+             mock.patch("aglauncher.core.client_mod.discover_shortcut_args", return_value=([], None)), \
              mock.patch("aglauncher.core.procs.snapshot", return_value=[]), \
              mock.patch("aglauncher.core.procs.split_running", return_value=(None, [])), \
              mock.patch("aglauncher.core.procs.find_cli_sessions", return_value=[]), \
              mock.patch("aglauncher.core.proxy.autodetect", return_value=(ep, ["自动探测说明"], [])):
-            report = core.inspect(attempts=1, timeout=1.0)
+            report = core.inspect(attempts=1, timeout=1.0, extra_args=["--remote-debugging-port=9222"])
 
         self.assertTrue(report.ready)
         self.assertFalse(report.degraded)
@@ -352,6 +464,44 @@ class TestCoreInspect(unittest.TestCase):
         self.assertIn("自动探测说明", report.notes)
         self.assertIn("定位自缓存", report.notes)
         self.assertIn("--proxy-server=http://127.0.0.1:7897", report.plan.argv)
+        self.assertIn("--remote-debugging-port=9222", report.plan.argv)
+
+    def test_inspect_inherits_shortcut_args_and_respects_toggle(self) -> None:
+        ep = make_endpoint()
+        lnk_path = Path("C:/Users/demo/Desktop/Antigravity.lnk")
+        with mock.patch("aglauncher.core.client_mod.locate", return_value=(make_client(), [])), \
+             mock.patch("aglauncher.core.client_mod.locate_cli", return_value=(None, [])), \
+             mock.patch(
+                 "aglauncher.core.client_mod.discover_shortcut_args",
+                 return_value=(["--remote-debugging-port=9222", "--enable-transparent"], lnk_path),
+             ), \
+             mock.patch("aglauncher.core.procs.snapshot", return_value=[]), \
+             mock.patch("aglauncher.core.procs.split_running", return_value=(None, [])), \
+             mock.patch("aglauncher.core.procs.find_cli_sessions", return_value=[]), \
+             mock.patch("aglauncher.core.proxy.autodetect", return_value=(ep, [], [])):
+            report = core.inspect(
+                attempts=1,
+                timeout=1.0,
+                extra_args=["--remote-debugging-port=9333"],
+                inherit_shortcut_args=True,
+            )
+            report_disabled = core.inspect(
+                attempts=1,
+                timeout=1.0,
+                extra_args=["--disable-gpu"],
+                inherit_shortcut_args=False,
+            )
+
+        self.assertEqual(report.inherited_args, ["--remote-debugging-port=9222", "--enable-transparent"])
+        self.assertEqual(report.shortcut_source, lnk_path)
+        assert report.plan is not None
+        self.assertEqual(
+            report.plan.argv,
+            ["--proxy-server=http://127.0.0.1:7897", "--enable-transparent", "--remote-debugging-port=9333"],
+        )
+        self.assertEqual(report_disabled.inherited_args, [])
+        assert report_disabled.plan is not None
+        self.assertEqual(report_disabled.plan.argv, ["--proxy-server=http://127.0.0.1:7897", "--disable-gpu"])
 
     def test_residual_instance_blocks_launch(self) -> None:
         ep = make_endpoint()
@@ -483,6 +633,34 @@ class TestCliLaunch(unittest.TestCase):
 
         self.assertEqual(code, cli.EXIT_PROXY_DEAD)
         spawn_mock.assert_not_called()
+
+    def test_launch_merges_config_and_cli_extra_args(self) -> None:
+        report = make_report()
+        fake_popen = mock.Mock(pid=5151)
+        captured_plans: list[launcher.LaunchPlan] = []
+        buf = io.StringIO()
+
+        def fake_spawn(_client, plan):
+            captured_plans.append(plan)
+            return fake_popen
+
+        with mock.patch("aglauncher.cli.store.load", return_value={"extra_args": ["--remote-debugging-port=9222"]}), \
+             mock.patch("aglauncher.cli.store.save"), \
+             mock.patch("aglauncher.cli.client_mod.locate", return_value=(make_client(), [])), \
+             mock.patch("aglauncher.cli.procs.split_running", return_value=(None, [])), \
+             mock.patch("aglauncher.cli.core.inspect", return_value=report), \
+             mock.patch("aglauncher.cli.procs.snapshot", return_value=[]), \
+             mock.patch("aglauncher.cli.spawn", side_effect=fake_spawn), \
+             mock.patch("aglauncher.cli.verify_injection", return_value=(True, "ok")), \
+             contextlib.redirect_stdout(buf):
+            code = cli.run_launch(self._args("--no-preflight", "--arg=--disable-gpu"))
+
+        self.assertEqual(code, cli.EXIT_OK)
+        self.assertEqual(len(captured_plans), 1)
+        self.assertEqual(
+            captured_plans[0].argv,
+            ["--proxy-server=http://127.0.0.1:7897", "--remote-debugging-port=9222", "--disable-gpu"],
+        )
 
 
 class TestGuiResidualFlow(unittest.TestCase):
